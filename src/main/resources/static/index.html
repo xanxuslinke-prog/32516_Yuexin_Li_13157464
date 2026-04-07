@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Expense Tracker - Personal Financial Management</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <style>
+        body { background: #ffffff; min-height: 100vh; }
+        .card { @apply bg-white rounded-xl shadow-lg p-6 mb-6; }
+        .btn-primary { @apply bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-bold py-2 px-6 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all duration-300; }
+        .btn-secondary { @apply bg-gray-200 text-gray-700 hover:bg-gray-300; }
+        .expense-item { @apply border-l-4 border-indigo-500 pl-4 py-2 mb-2 rounded; }
+        .delete-btn { @apply text-red-500 hover:text-red-700 cursor-pointer; }
+        .edit-btn { @apply text-blue-500 hover:text-blue-700 cursor-pointer ml-2; }
+    </style>
+</head>
+<body class="bg-gray-100">
+<div class="container mx-auto p-4 max-w-6xl">
+    <!-- Header -->
+    <div class="text-center mb-8">
+        <h1 class="text-4xl font-extrabold text-gray-800">💰 Expenditure Tracker</h1>
+        <p class="text-gray-600 mt-2">Record every expense and grasp the financial situation</p>
+    </div>
+    <!-- Main content -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <!-- Left: Input form -->
+        <div class="col-span-1">
+            <div class="card">
+                <h2 class="text-xl font-semibold mb-4">📝 Add Expenses</h2>
+                <form id="expense-form" class="space-y-4">
+                    <div>
+                        <label class="block text-gray-700 font-medium">Title</label>
+                        <input type="text" id="title" class="w-full border rounded-lg p-2 focus:ring-2 focus:ring-blue-300" required>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 font-medium">Category</label>
+                        <select id="category" class="w-full border rounded-lg p-2 focus:ring-2 focus:ring-blue-300" required>
+                            <option value="catering">Catering</option>
+                            <option value="traffic">Traffic</option>
+                            <option value="shopping">Shopping</option>
+                            <option value="entertainment">Entertainment</option>
+                            <option value="housing">Housing</option>
+                            <option value="other">Other</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 font-medium">Amount ($)</label>
+                        <input type="number" id="amount" step="0.01" class="w-full border rounded-lg p-2 focus:ring-2 focus:ring-blue-300" required>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 font-medium">Date</label>
+                        <input type="text" id="date" placeholder="dd/MM/yyyy" class="w-full border rounded-lg p-2 focus:ring-2 focus:ring-blue-300" required>
+                    </div>
+                    <div>
+                        <label class="block text-gray-700 font-medium">Description</label>
+                        <textarea id="description" class="w-full border rounded-lg p-2 focus:ring-2 focus:ring-blue-300" rows="3"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary w-full">Submit</button>
+                </form>
+            </div>
+        </div>
+        <!-- Right: Expense list and chart -->
+        <div class="col-span-2">
+            <!-- Summary cards -->
+            <div class="card">
+                <h2 class="text-xl font-semibold mb-4">📊 Statistics and Trends</h2>
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="bg-blue-50 p-4 rounded-lg text-center">
+                        <p class="text-sm text-gray-500">Total Expenditure This Month</p>
+                        <p class="text-2xl font-bold text-blue-600" id="total-amount">$ 0.00</p>
+                    </div>
+                    <div class="bg-green-50 p-4 rounded-lg text-center">
+                        <p class="text-sm text-gray-500">Number of Expenditure Categories</p>
+                        <p class="text-2xl font-bold text-green-600" id="category-count">0</p>
+                    </div>
+                </div>
+                <!-- Chart container -->
+                <div class="w-full h-64">
+                    <canvas id="expenseChart"></canvas>
+                </div>
+            </div>
+            <!-- Expense list -->
+            <div class="card">
+                <h2 class="text-xl font-semibold mb-4">📋 Recent Expenditure Records</h2>
+                <ul id="expense-list" class="space-y-3 max-h-64 overflow-y-auto pr-2">
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    const API_BASE_URL = 'http://localhost:8080/api/expenses';
+    let expenseChart = null;
+    let currentEditingId = null;
+
+    // Convert yyyy-MM-dd to dd/MM/yyyy
+    function formatDateToDisplay(dateString) {
+        if (!dateString) return '';
+        const parts = dateString.split('-');
+        if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+        return dateString;
+    }
+
+    // Convert dd/MM/yyyy to yyyy-MM-dd
+    function formatDateToInput(dateString) {
+        if (!dateString) return '';
+        const parts = dateString.split('/');
+        if (parts.length === 3) return `${parts[2]}-${parts[1]}-${parts[0]}`;
+        return dateString;
+    }
+
+    const form = document.getElementById('expense-form');
+    const expenseList = document.getElementById('expense-list');
+    const totalAmountEl = document.getElementById('total-amount');
+    const categoryCountEl = document.getElementById('category-count');
+
+    function initChart() {
+        const ctx = document.getElementById('expenseChart').getContext('2d');
+        expenseChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+                datasets: [{
+                    label: 'Monthly Expenditure Trend (AUD)',
+                    data: [0, 0, 0, 0, 0, 0],
+                    borderColor: '#4F46E5',
+                    tension: 0.4,
+                    fill: true,
+                    backgroundColor: 'rgba(79, 70, 229, 0.1)'
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: { mode: 'index', intersect: false }
+                }
+            }
+        });
+    }
+
+    async function fetchExpenses() {
+        try {
+            const response = await fetch(API_BASE_URL);
+            if (!response.ok) throw new Error('Network response error');
+            const data = await response.json();
+            renderExpenseList(data);
+            renderChart(data);
+            updateSummary(data);
+        } catch (error) {
+            console.error('Failed to retrieve data:', error);
+            alert('Unable to connect to the server. Please check if the backend is running.');
+        }
+    }
+
+    function renderExpenseList(expenses) {
+        expenseList.innerHTML = '';
+        if (expenses.length === 0) {
+            expenseList.innerHTML = '<p class="text-gray-500 text-center py-4">No expenditure records available at the moment</p>';
+            return;
+        }
+        expenses.forEach(item => {
+            const li = document.createElement('li');
+            li.className = 'expense-item flex justify-between items-center';
+            li.innerHTML = `
+                <div class="flex-1">
+                    <p class="font-medium">${item.title} <span class="text-sm text-gray-500">(${item.category})</span></p>
+                    <p class="text-sm text-gray-500">${formatDateToDisplay(item.date)} - ${item.description || 'No description'}</p>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <span class="font-bold text-lg text-indigo-600">$${item.amount.toFixed(2)}</span>
+                    <span class="edit-btn" data-id="${item.id}" data-title="${item.title}" data-category="${item.category}" data-amount="${item.amount}" data-date="${item.date}" data-description="${item.description}">✏️</span>
+                    <span class="delete-btn" data-id="${item.id}">🗑️</span>
+                </div>`;
+            expenseList.appendChild(li);
+        });
+        attachEventListeners();
+    }
+
+    function renderChart(expenses) {
+        const monthlyData = Array(12).fill(0);
+        expenses.forEach(item => {
+            const date = new Date(item.date);
+            const month = date.getMonth();
+            monthlyData[month] += item.amount;
+        });
+        expenseChart.data.datasets[0].data = monthlyData;
+        expenseChart.data.labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        expenseChart.update();
+    }
+
+    function updateSummary(expenses) {
+        const total = expenses.reduce((sum, item) => sum + item.amount, 0);
+        const categories = new Set(expenses.map(item => item.category)).size;
+        totalAmountEl.textContent = `$ ${total.toFixed(2)}`;
+        categoryCountEl.textContent = categories;
+    }
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const title = document.getElementById('title').value;
+        const category = document.getElementById('category').value;
+        const amount = parseFloat(document.getElementById('amount').value);
+        const date = document.getElementById('date').value;
+        const description = document.getElementById('description').value;
+        const method = currentEditingId ? 'PUT' : 'POST';
+        const url = currentEditingId ? `${API_BASE_URL}/${currentEditingId}` : API_BASE_URL;
+        try {
+            const response = await fetch(url, {
+                method: method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, category, amount, date, description })
+            });
+            if (response.ok) {
+                form.reset();
+                currentEditingId = null;
+                form.querySelector('button').textContent = 'Add Expenses';
+                fetchExpenses();
+            } else {
+                alert('Operation failed, please try again');
+            }
+        } catch (error) {
+            console.error('Submission failed:', error);
+        }
+    });
+
+    function attachEventListeners() {
+        document.querySelectorAll('.delete-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const id = e.target.getAttribute('data-id');
+                if (confirm('Are you sure you want to delete this record?')) {
+                    try {
+                        const response = await fetch(`${API_BASE_URL}/${id}`, { method: 'DELETE' });
+                        if (response.ok) fetchExpenses();
+                    } catch (error) {
+                        console.error('Deletion failed:', error);
+                    }
+                }
+            });
+        });
+        document.querySelectorAll('.edit-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.target.getAttribute('data-id');
+                document.getElementById('title').value = e.target.getAttribute('data-title');
+                document.getElementById('category').value = e.target.getAttribute('data-category');
+                document.getElementById('amount').value = e.target.getAttribute('data-amount');
+                document.getElementById('date').value = e.target.getAttribute('data-date');
+                document.getElementById('description').value = e.target.getAttribute('data-description') || '';
+                currentEditingId = id;
+                form.querySelector('button').textContent = 'Save Changes';
+            });
+        });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+        initChart();
+        fetchExpenses();
+        flatpickr('#date', {
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'd/m/Y',
+            placeholder: 'dd/MM/yyyy',
+            animate: true,
+            allowInput: false,
+        });
+    });
+</script>
+</body>
+</html>
